@@ -191,10 +191,12 @@ function statData(g){
   replay(g);
   const D={away:{bat:{},pit:{}},home:{bat:{},pit:{}}};
   const B=(t,k)=>D[t].bat[k]||(D[t].bat[k]={name:k,pa:0,ab:0,h:0,d2:0,d3:0,hr:0,rbi:0,r:0,k:0,bb:0,sb:0});
-  const P=(t,k)=>D[t].pit[k]||(D[t].pit[k]={name:k,outs:0,bf:0,h:0,hr:0,k:0,bb:0,hbp:0,r:0,np:0});
+  const P=(t,k)=>D[t].pit[k]||(D[t].pit[k]={name:k,outs:0,bf:0,h:0,hr:0,k:0,bb:0,hbp:0,r:0,er:0,ks:0,bs:0,np:0});
   const okn=n=>n&&n!=='?',LM=labelMap(g);
+  let errSet=new Set(),hk='';  // 因失誤上壘的跑者（簡化自責分用），換半局就清空
   g.records.forEach(r=>{
     const bt=btOf(g,r,LM),ft=ptOf(g,r,LM,bt),pk=r.pitcher||'(未填)';
+    const key=r.inning+bt;if(key!==hk){hk=key;errSet=new Set()}
     if(r.type==='pa'){
       const b=B(bt,r.batter||'(未填)');b.pa++;if(!NON_AB.includes(r.result))b.ab++;b.h+=r.hits||0;
       if(r.result==='二安')b.d2++;if(r.result==='三安')b.d3++;if(r.result==='全壘打')b.hr++;b.rbi+=r.rbi||0;
@@ -202,23 +204,37 @@ function statData(g){
       if(K)b.k++;if(W||H)b.bb++;
       if(r.runs>0){(r.mv||[]).forEach(m=>{if(m.d>=4&&okn(m.who))B(bt,m.who).r++});if(r.bd>=4)b.r++}
       const p=P(ft,pk);p.bf++;p.outs+=r.outsAdd||0;p.h+=r.hits||0;if(r.result==='全壘打')p.hr++;if(K)p.k++;if(W)p.bb++;if(H)p.hbp++;p.r+=r.runs||0;
-      p.np+=(r.seq||'').length+(['三振','不死三振','四壞'].includes(r.result)?0:1);
+      // 自責分（簡化）：失誤造成的得分、以及因失誤上壘的跑者得分，不算自責分
+      const scorers=[...(r.mv||[]).filter(m=>m.d>=4).map(m=>m.who),...(r.bd>=4?[r.batter]:[])];
+      const unearned=r.result==='失誤'?(r.runs||0):Math.min(r.runs||0,scorers.filter(w=>errSet.has(w)).length);
+      p.er+=Math.max(0,(r.runs||0)-unearned);
+      scorers.forEach(w=>errSet.delete(w));if(r.result==='失誤'&&okn(r.batter))errSet.add(r.batter);
+      // 好球數／壞球數：好球＋界外算好球；打進場內的那一球算好球；觸身球算壞球
+      const sq=r.seq||'';let ks=0,bs=0;for(const c of sq){if(c==='B')bs++;else ks++}
+      if(!['三振','不死三振','四壞'].includes(r.result)){if(r.result==='觸身球')bs++;else ks++}
+      p.ks+=ks;p.bs+=bs;p.np=p.ks+p.bs;
     }else if(r.type==='run'){
       const who=r.runner||r.batter;
       if(r.result==='盜壘成功'&&okn(who)){B(bt,who).sb++;if(r.runs>0)B(bt,who).r++}
-      const p=P(ft,pk);p.outs+=r.outsAdd||0;p.r+=r.runs||0;
+      const p=P(ft,pk);p.outs+=r.outsAdd||0;p.r+=r.runs||0;if(r.runs>0){const w=r.runner||r.batter;p.er+=errSet.has(w)?0:r.runs;errSet.delete(w)}
     }
   });
   return D;
 }
 const BAT_H=['打者','打席','打數','安打','二安','三安','全壘打','打點','得分','三振','四死','盜壘','打擊率'];
-const PIT_H=['投手','局數','打者','被安打','被全壘打','三振','四壞','觸身','失分','球數'];
+const PIT_H=['投手','局數','打者','被安打','被全壘打','三振','四壞','觸身','失分','自責分','好球數','壞球數','球數','每局被上壘率','單場ERA'];
 const batRow=o=>[o.name,o.pa,o.ab,o.h,o.d2,o.d3,o.hr,o.rbi,o.r,o.k,o.bb,o.sb,o.ab?(o.h/o.ab).toFixed(3):'-'];
-const pitRow=o=>[o.name,ipTxt(o.outs),o.bf,o.h,o.hr,o.k,o.bb,o.hbp,o.r,o.np];
+const pitRow=o=>{const ip=o.outs/3;return[o.name,ipTxt(o.outs),o.bf,o.h,o.hr,o.k,o.bb,o.hbp,o.r,o.er,o.ks,o.bs,o.np,ip>0?((o.h+o.bb+o.hbp)/ip).toFixed(2):'-',ip>0?(o.er*9/ip).toFixed(2):'-']};
 const tbl=(h,rows)=>`<div class="tw"><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${E(c)}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${h.length}" class="m">尚無資料</td></tr>`}</tbody></table></div>`;
+let statTeam=null;
 function teamStats(g){
   const D=statData(g);
-  return['away','home'].map(t=>`<h2 style="margin:14px 0 6px">${E(g[t])}　打者成績</h2>${tbl(BAT_H,Object.values(D[t].bat).map(batRow))}<h2 style="margin:14px 0 6px">${E(g[t])}　投手成績</h2>${tbl(PIT_H,Object.values(D[t].pit).map(pitRow))}`).join('');
+  const sel=(statTeam==='away'||statTeam==='home')?statTeam:(String(g.home).includes('青山B')?'home':String(g.away).includes('青山B')?'away':'home');
+  const btn=t=>`<button class="${sel===t?'pri':''}" style="flex:1;padding:10px 12px;font-size:15px" onclick="statTeam='${t}';render()">${E(g[t])}</button>`;
+  return`<div class="row" style="gap:8px;margin-bottom:6px">${btn('away')}${btn('home')}</div><div class="m" style="font-size:12px;margin-bottom:4px">點選隊名，切換顯示該隊的打者與投手成績</div>
+  <h2 style="margin:14px 0 6px">${E(g[sel])}　打者成績</h2>${tbl(BAT_H,Object.values(D[sel].bat).map(batRow))}
+  <h2 style="margin:14px 0 6px">${E(g[sel])}　投手成績</h2>${tbl(PIT_H,Object.values(D[sel].pit).map(pitRow))}
+  <div class="m" style="font-size:12px;margin-top:8px;line-height:1.7">說明：<b>每局被上壘率</b>＝（被安打＋四壞＋觸身）÷ 局數；<b>單場ERA</b>＝自責分 × 9 ÷ 局數（局數為 0 時顯示「-」）。<b>自責分</b>為簡化推算：因失誤造成的得分、以及因失誤上壘的跑者得分不計入，其餘得分都算在當時的投手身上。<b>好球數</b>含界外球與打進場內的球，<b>觸身球</b>算壞球。</div>`;
 }
 const logRows=(g,del)=>[...g.records].reverse().map(r=>`<tr><td>${r.half==='top'?'▲':'▼'}${r.inning}</td><td>${E(r.type==='pa'?(r.batter||'-')+(r.note?' ※'+r.note:''):(r.note||r.batter||'-'))}</td><td>${E(r.pitcher||'')}</td><td class="mono">${E(r.seq||'')}</td><td><b>${E(r.result)}</b></td><td>${r.runs}</td><td>${r.rbi}</td>${del?(r.type==='pa'||r.type==='run'?`<td><button class="danger" onclick="delRec('${r.id}')">刪除</button></td>`:'<td></td>'):''}</tr>`).join('');
 const logTable=(g,del)=>`<div class="tw" style="max-height:420px;overflow-y:auto"><table><thead><tr><th>局</th><th>打者</th><th>投手</th><th>配球</th><th>結果</th><th>得分</th><th>打點</th>${del?'<th></th>':''}</tr></thead><tbody>${logRows(g,del)||'<tr><td colspan="8" class="m">尚無紀錄</td></tr>'}</tbody></table></div>`;
