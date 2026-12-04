@@ -216,7 +216,7 @@ function statData(g){
     }else if(r.type==='run'){
       const who=r.runner||r.batter;
       if(r.result==='盜壘成功'&&okn(who)){B(bt,who).sb++;if(r.runs>0)B(bt,who).r++}
-      const p=P(ft,pk);p.outs+=r.outsAdd||0;p.r+=r.runs||0;if(r.runs>0){const w=r.runner||r.batter;p.er+=errSet.has(w)?0:r.runs;errSet.delete(w)}
+      const p=P(ft,pk);p.outs+=r.outsAdd||0;p.r+=r.runs||0;if(r.seq){let ks=0,bs=0;for(const c of r.seq){if(c==='B')bs++;else ks++}p.ks+=ks;p.bs+=bs;p.np=p.ks+p.bs}if(r.runs>0){const w=r.runner||r.batter;p.er+=errSet.has(w)?0:r.runs;errSet.delete(w)}
     }
   });
   return D;
@@ -361,7 +361,7 @@ function pitSel(g,fld){
 }
 function gameView(){
   const g=cg(),s=st(g),bat=s.half==='top'?'away':'home',fld=bat==='away'?'home':'away',ro=g[bat==='away'?'ar':'hr'],lu=g.lu?g.lu[bat]:Math.min(9,ro.length);
-  const LM0=labelMap(g),pa=g.records.filter(r=>r.type==='pa'&&btOf(g,r,LM0)===bat).length,idx=selIdx??(pa%lu),k=cnt(g.seq),b=s.bases.split('').map(Number);
+  const LM0=labelMap(g),pa=g.records.filter(r=>r.type==='pa'&&btOf(g,r,LM0)===bat).length,idx=selIdx??leadIdx(g,bat,pa,lu),k=cnt(g.seq),b=s.bases.split('').map(Number);
   const bp=ro[idx]||{},pp=g[fld==='away'?'ar':'hr'].find(q=>lab(q)===g.pit[fld]);
   const bd=board(g),base=(on,x,y)=>`<rect x="${x}" y="${y}" width="14" height="14" transform="rotate(45 ${x+7} ${y+7})" fill="${on?'var(--acc2)':'none'}" stroke="var(--m)" stroke-width="2"/>`;
   if(g.status==='final')return`<div class="card" style="margin-bottom:12px">${bd.html}</div><div class="card">比賽已結束。<button onclick="go('sum')">查看摘要</button> <button onclick="go('setup')">新比賽</button></div>`;
@@ -677,12 +677,20 @@ function ok(g){
   if(!roOK(g))return null;
   const s=st(g),bat=s.half==='top'?'away':'home',fld=bat==='away'?'home':'away';
   if(!g.pit[fld]){toast('請先輸入投手');return null}
-  const LM0=labelMap(g),ro=g[bat==='away'?'ar':'hr'],lu=g.lu?g.lu[bat]:Math.min(9,ro.length),pa=g.records.filter(r=>r.type==='pa'&&btOf(g,r,LM0)===bat).length,ix=selIdx??(pa%lu),p=ro[ix];
+  const LM0=labelMap(g),ro=g[bat==='away'?'ar':'hr'],lu=g.lu?g.lu[bat]:Math.min(9,ro.length),pa=g.records.filter(r=>r.type==='pa'&&btOf(g,r,LM0)===bat).length,ix=selIdx??leadIdx(g,bat,pa,lu),p=ro[ix];
   return{s,batter:((p.n?'#'+p.n+' ':'')+p.name).trim(),pitcher:g.pit[fld],slot:ix<lu?ix+1:0,pos:p.pos||''};
 }
 function pitch(c){const g=cg(),o=ok(g);if(!o)return;{const z=cnt(g.seq);if(z.s>=3||z.b>=4)g.seq=''}g.seqN=paCount(g);g.seq+=c;const k=cnt(g.seq);save();syncMeta(g,{seq:encSeq(g)});if(k.s>=3){submit('三振');return}if(k.b>=4){submit('四壞');return}render()}
 function undoPitch(){const g=cg();if(!roOK(g))return;g.seq=g.seq.slice(0,-1);save();syncMeta(g,{seq:encSeq(g)});render()}
-function push(g,r){const s=st(g);r.id=uid();r.t=Date.now();r.inning=s.inning;r.half=s.half;apply(s,r);g.records.push(r);if(r.type==='pa'){if(!Array.isArray(g.stash))g.stash=[];g.seq=g.stash.pop()||'';g.seqN=paCount(g);selIdx=null;rbiIn='';runIn='';noteIn=''}save();syncRec(g,r);if(r.type==='pa')syncMeta(g,{seq:encSeq(g),stash:g.stash});if(r.type==='sub'||r.type==='pos')syncMeta(g,{ar:g.ar,hr:g.hr,pit:g.pit});syncScore(g)}
+function leadIdx(g,tk,pa,lu){const L=g.lead&&g.lead[tk];return(L&&L.pa===pa&&L.idx<lu)?L.idx:pa%Math.max(1,lu)}
+function push(g,r){const s=st(g);r.id=uid();r.t=Date.now();r.inning=s.inning;r.half=s.half;apply(s,r);g.records.push(r);let halfReset=false;
+  if(r.type==='run'&&(r.after.half!==s.half||r.after.inning!==s.inning)){
+    // 沒打完的打席：該打者下次進攻時是首位打者，球數重新從 0-0 開始
+    const bat=s.half==='top'?'away':'home',lu=luOf(g,bat),LM=labelMap(g),pa=g.records.filter(x=>x.type==='pa'&&btOf(g,x,LM)===bat).length;
+    (g.lead=g.lead||{})[bat]={idx:selIdx??leadIdx(g,bat,pa,lu),pa};
+    g.seq='';g.stash=[];g.seqN=paCount(g);selIdx=null;rbiIn='';runIn='';noteIn='';halfReset=true;
+  }
+  if(r.type==='pa'){if(!Array.isArray(g.stash))g.stash=[];g.seq=g.stash.pop()||'';g.seqN=paCount(g);selIdx=null;rbiIn='';runIn='';noteIn=''}save();syncRec(g,r);if(r.type==='pa'||halfReset)syncMeta(g,{seq:encSeq(g),stash:g.stash});if(r.type==='sub'||r.type==='pos')syncMeta(g,{ar:g.ar,hr:g.hr,pit:g.pit});syncScore(g)}
 function submit(result){
   const g=cg(),o=ok(g);if(!o)return;
   const s=o.s;let seq=g.seq,note='';
@@ -742,10 +750,11 @@ function doSteal(action){
   if(action==='盜壘成功'&&bi<2&&b[bi+1]==='1'){toast(`${BN[bi+1]}已有跑者，請先記錄前方跑者`);return}
   const to=action==='盜壘成功'?(bi===2?'本壘':BN[bi+1]):'';
   const note=action==='盜壘成功'?`${who||'跑者'}：${BN[bi]} → ${to}`:`${who||'跑者'}：${BN[bi]}`;
-  push(g,{type:'run',result:action,base:bi,runner:who,batter:who,pitcher:g.pit[s.half==='top'?'home':'away']||'',seq:'',note});
+  const ends=action!=='盜壘成功'&&s.outs+1>=3;
+  push(g,{type:'run',result:action,base:bi,runner:who,batter:who,pitcher:g.pit[s.half==='top'?'home':'away']||'',seq:ends?g.seq:'',uf:ends?1:0,note});
   modal('');render();toast(`${who||'跑者'} ${action}`);
 }
-function undoLast(){const g=cg();if(!g.records.length){toast('沒有可復原的紀錄');return}if(!roOK(g))return;const x=g.records.pop();if(x.snap){g.ar=x.snap.ar;g.hr=x.snap.hr;g.pit=x.snap.pit;syncMeta(g,{ar:g.ar,hr:g.hr,pit:g.pit})}else if(x.type==='pa'){if(!Array.isArray(g.stash))g.stash=[];if(g.seq)g.stash.push(g.seq);g.seq=(['三振','四壞'].includes(x.result)&&/[SB]$/.test(x.seq||'')?x.seq.slice(0,-1):(x.seq||''));syncMeta(g,{seq:encSeq(g),stash:g.stash})}syncDel(g,x.id);syncScore(g);save();render();toast('已復原')}
+function undoLast(){const g=cg();if(!g.records.length){toast('沒有可復原的紀錄');return}if(!roOK(g))return;const x=g.records.pop();if(x.snap){g.ar=x.snap.ar;g.hr=x.snap.hr;g.pit=x.snap.pit;syncMeta(g,{ar:g.ar,hr:g.hr,pit:g.pit})}else if(x.type==='pa'){if(!Array.isArray(g.stash))g.stash=[];if(g.seq)g.stash.push(g.seq);g.seq=(['三振','四壞'].includes(x.result)&&/[SB]$/.test(x.seq||'')?x.seq.slice(0,-1):(x.seq||''));syncMeta(g,{seq:encSeq(g),stash:g.stash})}else if(x.type==='run'&&x.uf){g.seq=x.seq||'';g.stash=[];g.seqN=paCount(g);if(g.lead){const tk=x.half==='top'?'away':'home';delete g.lead[tk]}syncMeta(g,{seq:encSeq(g),stash:g.stash})}syncDel(g,x.id);syncScore(g);save();render();toast('已復原')}
 function endGame(){modal(`<h2>結束比賽？</h2><p>結束後將無法繼續記錄這場比賽。</p><div class="row"><button class="pri" onclick="const g=cg();if(roOK(g)){g.status='final';save();syncMeta(g,{status:'final'})}modal('');render()">確定結束</button><button onclick="modal('')">取消</button></div>`)}
 const BNs=['一壘','二壘','三壘'];
 const diamond=(b,z)=>{const q=(x,y,i)=>`<rect x="${x}" y="${y}" width="12" height="12" transform="rotate(45 ${x+6} ${y+6})" fill="${b[i]==='1'?'var(--acc2)':'none'}" stroke="var(--m)" stroke-width="2"/>`;return`<svg width="${z}" height="${Math.round(z*.78)}" viewBox="0 0 72 56">${q(30,4,1)}${q(54,24,0)}${q(6,24,2)}</svg>`};
@@ -978,7 +987,7 @@ function drawSwap(){
   const g=cg(),s=st(g),old=$('swbox'),sc=old?old.scrollTop:0;
   const batTk=s.half==='top'?'away':'home',fldTk=batTk==='away'?'home':'away',LM=labelMap(g);
   const paOf=tk=>g.records.filter(r=>r.type==='pa'&&btOf(g,r,LM)===tk).length;
-  const curIdx=selIdx??(paOf(batTk)%Math.max(1,luOf(g,batTk))),nextIdx=paOf(fldTk)%Math.max(1,luOf(g,fldTk));
+  const curIdx=selIdx??leadIdx(g,batTk,paOf(batTk),luOf(g,batTk)),nextIdx=leadIdx(g,fldTk,paOf(fldTk),luOf(g,fldTk));
   let total=0;
   const manBox=(idAttr,man,onN,onName,label)=>`<div class="sw-man"><span>${label}</span><input ${idAttr} inputmode="numeric" maxlength="3" placeholder="背號" value="${E(man.n)}" oninput="${onN}"><input placeholder="姓名（選填）" value="${E(man.name)}" oninput="${onName}"></div>`;
   const col=tk=>{
